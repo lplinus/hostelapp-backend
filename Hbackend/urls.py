@@ -127,6 +127,7 @@ urlpatterns = [
     path("api/vacanationrentals/", include("vacanationrentals.urls")),
     path("api/liveoperations/", include("liveoperations.urls")),
     path("api/financials/", include("financials.urls")),
+    path("api/leads/", include("leadsandactivity.urls")),
 
     # guest profile
     path("api/guestprofile/", include("guestprofile.urls")),

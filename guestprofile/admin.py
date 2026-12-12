@@ -64,6 +64,7 @@ class GuestProfileAdmin(SoftDeleteAdmin):
                     "date_of_birth",
                     "gender",
                     "nationality",
+                    "occupation",
                     "max_document_uploads",
                 )
             },

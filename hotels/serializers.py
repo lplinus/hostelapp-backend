@@ -397,19 +397,21 @@ class HotelBookingCreateSerializer(serializers.Serializer):
 
         # 3. Dynamic room inventory overlap check (date-range aware)
         #    Uses half-open intervals [check_in, check_out) with strict < / >
-        #    so same-day turnover is allowed.
-        from django.db.models import Sum, Value
+        #    so same-day turnover is allowed. Expired pending holds do not block inventory.
+        from django.db.models import Q, Sum, Value
         from django.db.models.functions import Coalesce
 
-        ACTIVE_STATUSES = [
-            HotelBooking.BookingStatus.PENDING,
-            HotelBooking.BookingStatus.PAYMENT_INITIATED,
-            HotelBooking.BookingStatus.CONFIRMED,
-            HotelBooking.BookingStatus.CHECKED_IN,
-        ]
+        now = timezone.now()
+        active_hold_q = (
+            Q(status__in=[HotelBooking.BookingStatus.CONFIRMED, HotelBooking.BookingStatus.CHECKED_IN])
+            | (
+                Q(status__in=[HotelBooking.BookingStatus.PENDING, HotelBooking.BookingStatus.PAYMENT_INITIATED])
+                & (Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            )
+        )
         overlapping_rooms = HotelBooking.objects.filter(
+            active_hold_q,
             room_type=room_type,
-            status__in=ACTIVE_STATUSES,
             check_in_date__lt=check_out,    # existing starts before new guest leaves
             check_out_date__gt=check_in,    # existing ends after new guest arrives
         ).aggregate(
@@ -423,7 +425,6 @@ class HotelBookingCreateSerializer(serializers.Serializer):
             )
 
         # 4. Duplicate guest booking check for same hotel and overlapping dates
-        from django.db.models import Q
         guest_email = data.get("guest_email", "").strip().lower()
         mobile_number = data.get("mobile_number", "").strip()
 
@@ -437,7 +438,15 @@ class HotelBookingCreateSerializer(serializers.Serializer):
             existing_hotel_bookings = (
                 HotelBooking.objects.filter(duplicate_query, hotel=hotel)
                 .filter(check_in_date__lt=check_out, check_out_date__gt=check_in)
-                .exclude(status__in=[HotelBooking.BookingStatus.CANCELLED, HotelBooking.BookingStatus.CHECKED_OUT])
+                .exclude(status__in=[
+                    HotelBooking.BookingStatus.CANCELLED,
+                    HotelBooking.BookingStatus.CHECKED_OUT,
+                    HotelBooking.BookingStatus.NO_SHOW,
+                ])
+                .exclude(
+                    status__in=[HotelBooking.BookingStatus.PENDING, HotelBooking.BookingStatus.PAYMENT_INITIATED],
+                    expires_at__lte=now,
+                )
             )
             if self.instance:
                 existing_hotel_bookings = existing_hotel_bookings.exclude(pk=self.instance.pk)
@@ -522,18 +531,20 @@ class HotelBookingCreateSerializer(serializers.Serializer):
 
         # Re-verify availability after locking (prevents race condition between
         # two simultaneous requests that both passed the serializer validate())
-        from django.db.models import Sum, Value
+        from django.db.models import Q, Sum, Value
         from django.db.models.functions import Coalesce
 
-        ACTIVE_STATUSES = [
-            HotelBooking.BookingStatus.PENDING,
-            HotelBooking.BookingStatus.PAYMENT_INITIATED,
-            HotelBooking.BookingStatus.CONFIRMED,
-            HotelBooking.BookingStatus.CHECKED_IN,
-        ]
+        now = timezone.now()
+        active_hold_q = (
+            Q(status__in=[HotelBooking.BookingStatus.CONFIRMED, HotelBooking.BookingStatus.CHECKED_IN])
+            | (
+                Q(status__in=[HotelBooking.BookingStatus.PENDING, HotelBooking.BookingStatus.PAYMENT_INITIATED])
+                & (Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            )
+        )
         overlapping_rooms = HotelBooking.objects.filter(
+            active_hold_q,
             room_type=room_type,
-            status__in=ACTIVE_STATUSES,
             check_in_date__lt=check_out,
             check_out_date__gt=check_in,
         ).aggregate(

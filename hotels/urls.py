@@ -5,6 +5,7 @@ from .views import (
     HotelRoomTypeViewSet,
     HotelImageViewSet,
     HotelBookingViewSet,
+    HotelCategoryListView,
 )
 
 app_name = "hotels"
@@ -22,5 +23,6 @@ hotel_detail = HotelViewSet.as_view({"get": "retrieve", "put": "update", "patch"
 urlpatterns = [
     path("", include(router.urls)),
     path("", hotel_list, name="hotel-root-list"),
+    path("category/<str:category_type>/", HotelCategoryListView.as_view(), name="hotel-category-list"),
     path("<slug:slug>/", hotel_detail, name="hotel-root-detail"),
 ]

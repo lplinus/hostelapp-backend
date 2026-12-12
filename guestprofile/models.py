@@ -52,6 +52,86 @@ class GuestProfile(SoftDeleteModel):
         OTHER = "other", "Other"
         PREFER_NOT_TO_SAY = "prefer_not_to_say", "Prefer not to say"
 
+
+
+    class OccupationChoices(models.TextChoices):
+        # Education & Early Career
+        STUDENT = "student", "Student"
+        RESEARCH_SCHOLAR = "research_scholar", "Research Scholar / PhD"
+        INTERN_TRAINEE = "intern_trainee", "Intern / Trainee"
+        JOB_SEEKER = "job_seeker", "Job Seeker"
+
+        # Business, Leadership & Independent Work
+        ENTREPRENEUR_FOUNDER = "entrepreneur_founder", "Entrepreneur / Founder"
+        BUSINESS_OWNER = "business_owner", "Business Owner / Trader"
+        EXECUTIVE_CXO = "executive_cxo", "Executive / C-Suite (CEO, CTO, CFO)"
+        FREELANCER = "freelancer", "Freelancer / Independent Contractor"
+        CONSULTANT = "consultant", "Consultant / Advisor"
+        DIGITAL_NOMAD = "digital_nomad", "Digital Nomad / Remote Worker"
+
+        # Technology & Engineering
+        SOFTWARE_IT = "software_it", "Software / IT Professional"
+        DATA_AI_SCIENTIST = "data_ai_scientist", "Data Scientist / AI & ML Engineer"
+        ENGINEER_CORE = "engineer_core", "Core Engineer (Civil, Mechanical, Electrical)"
+        ARCHITECT_PLANNER = "architect_planner", "Architect / Urban Planner"
+
+        # Corporate, Finance & Legal
+        CORPORATE_EMPLOYEE = "corporate_employee", "Corporate / Salaried Employee"
+        FINANCE_BANKING = "finance_banking", "Finance / Banking / Insurance"
+        ACCOUNTANT_CA = "accountant_ca", "Accountant / Chartered Accountant (CA)"
+        LEGAL_LAWYER = "legal_lawyer", "Lawyer / Legal Professional"
+        HR_RECRUITER = "hr_recruiter", "Human Resources / Recruiter"
+        SALES_MARKETING = "sales_marketing", "Sales / Marketing / PR"
+        OPERATIONS_SUPPLY_CHAIN = "operations_supply_chain", "Operations / Supply Chain / Logistics"
+
+        # Healthcare & Sciences
+        DOCTOR_SURGEON = "doctor_surgeon", "Doctor / Surgeon"
+        NURSE_PARAMEDIC = "nurse_paramedic", "Nurse / Paramedic / Allied Health"
+        PHARMACIST = "pharmacist", "Pharmacist / Biotech Professional"
+        PSYCHOLOGIST_THERAPIST = "psychologist_therapist", "Psychologist / Therapist / Counselor"
+        SCIENTIST_RESEARCHER = "scientist_researcher", "Scientist / Lab Researcher"
+
+        # Education & Training
+        TEACHER_EDUCATOR = "teacher_educator", "School Teacher / Educator"
+        PROFESSOR_ACADEMIC = "professor_academic", "Professor / Lecturer / Academic"
+        COACH_TRAINER = "coach_trainer", "Corporate Trainer / Coach / Mentor"
+
+        # Government, Defense & Non-Profit
+        GOVERNMENT_EMPLOYEE = "government_employee", "Government / Civil Servant"
+        DEFENSE_ARMED_FORCES = "defense_armed_forces", "Defense / Armed Forces"
+        LAW_ENFORCEMENT_FIRE = "law_enforcement_fire", "Police / Law Enforcement / Fire Services"
+        DIPLOMAT_PUBLIC_POLICY = "diplomat_public_policy", "Diplomat / Public Policy"
+        NGO_SOCIAL_WORKER = "ngo_social_worker", "NGO / Social Worker"
+
+        # Media, Arts & Sports
+        ARTIST_DESIGNER = "artist_designer", "Artist / Graphic & UI/UX Designer"
+        CONTENT_CREATOR = "content_creator", "Content Creator / Influencer / YouTuber"
+        JOURNALIST_MEDIA = "journalist_media", "Journalist / Media & Broadcasting"
+        ACTOR_MUSICIAN = "actor_musician", "Actor / Musician / Performing Artist"
+        WRITER_AUTHOR = "writer_author", "Writer / Author / Editor"
+        PHOTOGRAPHER_FILMMAKER = "photographer_filmmaker", "Photographer / Filmmaker"
+        ATHLETE_SPORTS = "athlete_sports", "Athlete / Sports Professional"
+
+        # Hospitality, Travel & Retail
+        TOURIST_TRAVELER = "tourist_traveler", "Tourist / Traveler"
+        HOSPITALITY_HOTEL = "hospitality_hotel", "Hospitality / Hotel & Tourism"
+        CHEF_CULINARY = "chef_culinary", "Chef / Culinary Professional"
+        AVIATION_MARITIME = "aviation_maritime", "Aviation / Pilot / Maritime"
+        RETAIL_ECOMMERCE = "retail_ecommerce", "Retail / Store Manager / E-Commerce"
+        REAL_ESTATE = "real_estate", "Real Estate Agent / Broker"
+
+        # Trades, Agriculture & Services
+        SKILLED_TRADE = "skilled_trade", "Skilled Trade (Electrician, Plumber, Mechanic)"
+        MANUFACTURING_FACTORY = "manufacturing_factory", "Manufacturing / Industrial Worker"
+        DRIVER_DELIVERY = "driver_delivery", "Driver / Fleet / Delivery Partner"
+        AGRICULTURE_FARMER = "agriculture_farmer", "Agriculture / Farmer / Agribusiness"
+        BEAUTY_WELLNESS = "beauty_wellness", "Beauty / Fitness / Wellness Professional"
+
+        # Non-Employed / Personal Status
+        HOMEMAKER = "homemaker", "Homemaker"
+        RETIRED = "retired", "Retired"
+        SELF_EMPLOYED_OTHER = "self_employed", "Self-Employed"
+
     class VerificationStatus(models.TextChoices):
         UNVERIFIED = "unverified", "Not Uploaded"
         PENDING = "pending", "Under Review"
@@ -76,6 +156,12 @@ class GuestProfile(SoftDeleteModel):
         default=GenderChoices.PREFER_NOT_TO_SAY,
     )
     nationality = models.CharField(max_length=50, default="Indian")
+    occupation = models.CharField(
+        max_length=30,
+        choices=OccupationChoices.choices,
+        blank=True,
+        null=True,
+    )
 
     # Address
     address_line = models.TextField(blank=True, null=True)

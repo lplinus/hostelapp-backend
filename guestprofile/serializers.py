@@ -72,6 +72,7 @@ class GuestProfileSerializer(serializers.ModelSerializer):
             "date_of_birth",
             "gender",
             "nationality",
+            "occupation",
             "address_line",
             "city",
             "state",

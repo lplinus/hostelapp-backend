@@ -427,11 +427,23 @@ class VacationRentalBookingCreateSerializer(serializers.Serializer):
         if pets > 0 and not rental.allows_pets:
             raise serializers.ValidationError({"pets": "This property does not allow pets."})
 
-        # 5. Overlapping booking check
+        # 5. Overlapping booking check (expired pending holds do not block availability)
+        now = timezone.now()
+        inactive_statuses = [
+            VacationRentalBooking.BookingStatus.CANCELLED,
+            VacationRentalBooking.BookingStatus.DECLINED,
+            VacationRentalBooking.BookingStatus.CHECKED_OUT,
+            VacationRentalBooking.BookingStatus.NO_SHOW,
+        ]
+        pending_statuses = [
+            VacationRentalBooking.BookingStatus.PENDING_APPROVAL,
+            VacationRentalBooking.BookingStatus.PAYMENT_INITIATED,
+        ]
         overlap_booking = (
             VacationRentalBooking.objects.filter(rental=rental)
             .filter(check_in_date__lt=check_out, check_out_date__gt=check_in)
-            .exclude(status__in=[VacationRentalBooking.BookingStatus.CANCELLED, VacationRentalBooking.BookingStatus.DECLINED])
+            .exclude(status__in=inactive_statuses)
+            .exclude(status__in=pending_statuses, expires_at__lte=now)
         )
         if overlap_booking.exists():
             raise serializers.ValidationError(
@@ -465,7 +477,8 @@ class VacationRentalBookingCreateSerializer(serializers.Serializer):
             existing_vr_bookings = (
                 VacationRentalBooking.objects.filter(duplicate_query, rental=rental)
                 .filter(check_in_date__lt=check_out, check_out_date__gt=check_in)
-                .exclude(status__in=[VacationRentalBooking.BookingStatus.CANCELLED, VacationRentalBooking.BookingStatus.DECLINED])
+                .exclude(status__in=inactive_statuses)
+                .exclude(status__in=pending_statuses, expires_at__lte=now)
             )
             if self.instance:
                 existing_vr_bookings = existing_vr_bookings.exclude(pk=self.instance.pk)
@@ -550,13 +563,23 @@ class VacationRentalBookingCreateSerializer(serializers.Serializer):
 
         # Re-verify availability after locking (prevents race condition between
         # two simultaneous requests that both passed the serializer validate())
+        now = timezone.now()
         overlap_booking = (
             VacationRentalBooking.objects.filter(rental=rental)
             .filter(check_in_date__lt=check_out, check_out_date__gt=check_in)
             .exclude(status__in=[
                 VacationRentalBooking.BookingStatus.CANCELLED,
                 VacationRentalBooking.BookingStatus.DECLINED,
+                VacationRentalBooking.BookingStatus.CHECKED_OUT,
+                VacationRentalBooking.BookingStatus.NO_SHOW,
             ])
+            .exclude(
+                status__in=[
+                    VacationRentalBooking.BookingStatus.PENDING_APPROVAL,
+                    VacationRentalBooking.BookingStatus.PAYMENT_INITIATED,
+                ],
+                expires_at__lte=now,
+            )
         )
         if overlap_booking.exists():
             raise serializers.ValidationError(

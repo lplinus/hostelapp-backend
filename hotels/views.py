@@ -4,7 +4,7 @@ from django.shortcuts import get_object_or_404
 from django.db.models import Q, Exists, OuterRef
 from django.utils import timezone
 from django.core.exceptions import ValidationError as DjangoValidationError
-from rest_framework import viewsets, permissions, decorators, status, filters
+from rest_framework import viewsets, permissions, decorators, status, filters, generics
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied
 from django_filters.rest_framework import DjangoFilterBackend
@@ -744,24 +744,32 @@ class HotelBookingViewSet(viewsets.ModelViewSet):
         (capped at 45 minutes total from creation).
         """
         from datetime import timedelta
-        booking = get_object_or_404(HotelBooking, id=pk)
 
-        # Only the guest who made the booking (or staff) can move it into payment.
-        if not request.user.is_staff and booking.user_id != request.user.id:
-            return Response({"detail": "You do not own this booking."}, status=status.HTTP_403_FORBIDDEN)
+        with transaction.atomic():
+            booking = get_object_or_404(HotelBooking.objects.select_for_update(), id=pk)
 
-        if booking.status not in [HotelBooking.BookingStatus.PENDING, HotelBooking.BookingStatus.PAYMENT_INITIATED]:
-            return Response(
-                {"error": f"Booking is '{booking.status}'. Cannot initiate payment."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            # Only the guest who made the booking (or staff) can move it into payment.
+            if not request.user.is_staff and booking.user_id != request.user.id:
+                return Response({"detail": "You do not own this booking."}, status=status.HTTP_403_FORBIDDEN)
 
-        now = timezone.now()
-        extended_expiry = now + timedelta(minutes=20)
-        max_expiry = (booking.created_at or now) + timedelta(minutes=45)
-        booking.expires_at = min(extended_expiry, max_expiry)
-        booking.status = HotelBooking.BookingStatus.PAYMENT_INITIATED
-        booking.save(update_fields=["status", "expires_at"])
+            if booking.status not in [HotelBooking.BookingStatus.PENDING, HotelBooking.BookingStatus.PAYMENT_INITIATED]:
+                return Response(
+                    {"error": f"Booking is '{booking.status}'. Cannot initiate payment."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            now = timezone.now()
+            if booking.expires_at and booking.expires_at <= now:
+                return Response(
+                    {"error": "Booking hold has expired. Please create a new booking."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            extended_expiry = now + timedelta(minutes=20)
+            max_expiry = (booking.created_at or now) + timedelta(minutes=45)
+            booking.expires_at = min(extended_expiry, max_expiry)
+            booking.status = HotelBooking.BookingStatus.PAYMENT_INITIATED
+            booking.save(update_fields=["status", "expires_at"])
 
         return Response(
             {
@@ -840,16 +848,20 @@ class HotelBookingViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        ACTIVE_STATUSES = [
-            HotelBooking.BookingStatus.PENDING,
-            HotelBooking.BookingStatus.PAYMENT_INITIATED,
-            HotelBooking.BookingStatus.CONFIRMED,
-            HotelBooking.BookingStatus.CHECKED_IN,
-        ]
+        from django.db.models import Q
+
+        now = timezone.now()
+        active_hold_q = (
+            Q(status__in=[HotelBooking.BookingStatus.CONFIRMED, HotelBooking.BookingStatus.CHECKED_IN])
+            | (
+                Q(status__in=[HotelBooking.BookingStatus.PENDING, HotelBooking.BookingStatus.PAYMENT_INITIATED])
+                & (Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            )
+        )
 
         overlapping_rooms = HotelBooking.objects.filter(
+            active_hold_q,
             room_type=room_type,
-            status__in=ACTIVE_STATUSES,
             check_in_date__lt=check_out,
             check_out_date__gt=check_in,
         ).aggregate(
@@ -860,11 +872,10 @@ class HotelBookingViewSet(viewsets.ModelViewSet):
         is_available = available_rooms >= rooms_requested
 
         # Duplicate reservation check for logged-in user or provided guest details
-        user = request.user if request and request.user.is_authenticated else None
+        user = request.user if request.user.is_authenticated else None
         guest_email = (data.get("guest_email") or data.get("email") or (user.email if user else "")).strip().lower()
         mobile_number = (data.get("mobile_number") or data.get("phone") or (user.phone if user else "")).strip()
 
-        from django.db.models import Q
         dup_query = Q()
         if user:
             dup_query |= Q(user=user)
@@ -876,8 +887,8 @@ class HotelBookingViewSet(viewsets.ModelViewSet):
         if dup_query:
             existing_booking = HotelBooking.objects.filter(
                 dup_query,
+                active_hold_q,
                 hotel=room_type.hotel,
-                status__in=ACTIVE_STATUSES,
                 check_in_date__lt=check_out,
                 check_out_date__gt=check_in,
             ).first()
@@ -938,3 +949,306 @@ class HotelBookingViewSet(viewsets.ModelViewSet):
             },
             status=status.HTTP_200_OK,
         )
+
+
+VALID_HOTEL_CATEGORIES = {
+    "all",
+    "popular",
+    "most-booked",
+    "trending",
+    "near-you",
+    "best",
+    "featured",
+    "new",
+}
+
+
+def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    import math
+    r = 6371.0
+    d_lat = math.radians(lat2 - lat1)
+    d_lng = math.radians(lng2 - lng1)
+    a = (
+        math.sin(d_lat / 2) ** 2
+        + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(d_lng / 2) ** 2
+    )
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _partition_hotel_ids_by_category(base_qs, lat=None, lng=None):
+    """
+    Deterministically partitions approved active hotels into mutually exclusive
+    discovery buckets so the same hotel never appears in multiple category APIs.
+    """
+    import math
+    from datetime import timedelta
+    from django.db.models import Count
+
+    now = timezone.now()
+    recent_cutoff = now - timedelta(days=14)
+    booked_statuses = [
+        HotelBooking.BookingStatus.CONFIRMED,
+        HotelBooking.BookingStatus.CHECKED_IN,
+        HotelBooking.BookingStatus.CHECKED_OUT,
+    ]
+
+    rows = list(
+        base_qs.annotate(
+            bookings_count=Count(
+                "bookings",
+                filter=Q(bookings__status__in=booked_statuses),
+                distinct=True,
+            ),
+            recent_bookings_count=Count(
+                "bookings",
+                filter=Q(
+                    bookings__status__in=booked_statuses,
+                    bookings__created_at__gte=recent_cutoff,
+                ),
+                distinct=True,
+            ),
+        ).values(
+            "id",
+            "is_featured",
+            "is_toprated",
+            "rating_avg",
+            "rating_count",
+            "star_rating",
+            "latitude",
+            "longitude",
+            "created_at",
+            "bookings_count",
+            "recent_bookings_count",
+        )
+    )
+
+    seen_ids = set()
+    bucket_target = max(1, math.ceil(len(rows) / 6)) if rows else 0
+
+    def take_unique(candidates, limit=None):
+        picked = []
+        for item in candidates:
+            hid = item["id"]
+            if hid in seen_ids:
+                continue
+            seen_ids.add(hid)
+            picked.append(hid)
+            if limit is not None and len(picked) >= limit:
+                break
+        return picked
+
+    # When visitor coordinates are provided, assign Near You FIRST so the user
+    # actually sees the hotels closest to their live location (while keeping 0 duplicates).
+    near_you = []
+    if lat is not None and lng is not None:
+        def near_distance_sort_key(r):
+            has_coords = r["latitude"] is not None and r["longitude"] is not None
+            if has_coords:
+                return (0, _haversine_km(lat, lng, float(r["latitude"]), float(r["longitude"])), -float(r["rating_avg"] or 0), str(r["id"]))
+            return (1, 1e9, -float(r["rating_avg"] or 0), str(r["id"]))
+
+        near_you = take_unique(sorted(rows, key=near_distance_sort_key), bucket_target)
+
+    # 1. Popular
+    popular = take_unique(
+        sorted(
+            rows,
+            key=lambda r: (
+                not r["is_featured"],
+                -(r["rating_count"] or 0),
+                -(r["bookings_count"] or 0),
+                -float(r["rating_avg"] or 0),
+                str(r["id"]),
+            ),
+        ),
+        bucket_target,
+    )
+
+    # 2. Most Booked
+    most_booked = take_unique(
+        sorted(
+            rows,
+            key=lambda r: (
+                -(r["bookings_count"] or 0),
+                -(r["rating_count"] or 0),
+                -float(r["rating_avg"] or 0),
+                str(r["id"]),
+            ),
+        ),
+        bucket_target,
+    )
+
+    # 3. Trending (recent 14-day bookings)
+    trending = take_unique(
+        sorted(
+            rows,
+            key=lambda r: (
+                -(r["recent_bookings_count"] or 0),
+                -(r["bookings_count"] or 0),
+                -float(r["rating_avg"] or 0),
+                str(r["id"]),
+            ),
+        ),
+        bucket_target,
+    )
+
+    # 4. Near You fallback when lat/lng were not supplied
+    if lat is None or lng is None:
+        def near_partition_key(r):
+            has_coords = r["latitude"] is not None and r["longitude"] is not None
+            return (0 if has_coords else 1, -float(r["rating_avg"] or 0), str(r["id"]))
+
+        near_you = take_unique(sorted(rows, key=near_partition_key), bucket_target)
+
+    # 5. Best Hotels
+    best = take_unique(
+        sorted(
+            rows,
+            key=lambda r: (
+                not r["is_toprated"],
+                -float(r["rating_avg"] or 0),
+                -(r["rating_count"] or 0),
+                -(r["star_rating"] or 0),
+                str(r["id"]),
+            ),
+        ),
+        bucket_target,
+    )
+
+    # 6. Featured
+    featured = take_unique(
+        sorted(
+            [r for r in rows if r["is_featured"]],
+            key=lambda r: (-float(r["rating_avg"] or 0), -(r["rating_count"] or 0), str(r["id"])),
+        ),
+        bucket_target,
+    )
+
+    # 7. New (remaining newest hotels)
+    new_hotels = take_unique(
+        sorted(
+            rows,
+            key=lambda r: (-(r["created_at"].timestamp() if r["created_at"] else 0), str(r["id"])),
+        )
+    )
+
+    return {
+        "popular": popular,
+        "most-booked": most_booked,
+        "trending": trending,
+        "near-you": near_you,
+        "best": best,
+        "featured": featured,
+        "new": new_hotels,
+    }
+
+
+class HotelCategoryListView(generics.ListAPIView):
+    """
+    Public discovery endpoint: GET /api/hotels/category/<category_type>/
+    Returns mutually exclusive hotel lists per category so no duplicate hotel
+    appears across categories, while supporting HotelFilter & pagination.
+    """
+    serializer_class = HotelSerializer
+    permission_classes = [permissions.AllowAny]
+    pagination_class = TenResultsSetPagination
+    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filterset_class = HotelFilter
+    ordering_fields = ["starting_price_per_night", "rating_avg", "star_rating", "created_at"]
+
+    def list(self, request, *args, **kwargs):
+        category_type = (self.kwargs.get("category_type") or "").strip().lower().replace("_", "-")
+        if category_type not in VALID_HOTEL_CATEGORIES:
+            return Response(
+                {
+                    "detail": f"Invalid hotel category '{category_type}'.",
+                    "valid_categories": sorted(VALID_HOTEL_CATEGORIES),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().list(request, *args, **kwargs)
+
+    def get_queryset(self):
+        from django.db.models import Case, When, IntegerField
+
+        now = timezone.now()
+        active_sponsored = AdCampaign.objects.filter(
+            hotel=OuterRef("pk"),
+            status=AdCampaign.CampaignStatus.ACTIVE,
+            is_deleted=0,
+            start_date__lte=now,
+            end_date__gte=now,
+        )
+        base_qs = (
+            Hotel.objects.select_related("city", "area")
+            .prefetch_related("amenities", "images", "room_types")
+            .annotate(is_sponsored=Exists(active_sponsored))
+            .filter(is_active=True, is_approved=True)
+        )
+
+        city = (
+            self.request.query_params.get("city")
+            or self.request.query_params.get("search")
+            or self.request.query_params.get("q")
+            or ""
+        ).strip()
+        city_id = self.request.query_params.get("city_id")
+        city_slug = self.request.query_params.get("city_slug")
+        search_id = self.request.query_params.get("search_id") or self.request.query_params.get("banner_seed")
+        banner_hotel_ids = get_active_banner_property_ids(
+            property_type="hotel",
+            city=city,
+            city_slug=city_slug,
+            city_id=city_id,
+            search_id=search_id,
+        )
+        if banner_hotel_ids:
+            base_qs = base_qs.exclude(id__in=banner_hotel_ids)
+
+        category_type = (self.kwargs.get("category_type") or "all").strip().lower().replace("_", "-")
+        if category_type == "all":
+            return base_qs.order_by("-is_featured", "-rating_avg", "-created_at")
+
+        lat = None
+        lng = None
+        try:
+            if self.request.query_params.get("lat") and self.request.query_params.get("lng"):
+                lat = float(self.request.query_params["lat"])
+                lng = float(self.request.query_params["lng"])
+        except (TypeError, ValueError):
+            lat, lng = None, None
+
+        # Fallback to stored VisitorLocation for this session/user if lat/lng not in query params
+        if lat is None or lng is None:
+            try:
+                from leadsandactivity.models import VisitorLocation
+
+                sid = (
+                    self.request.query_params.get("session_id")
+                    or self.request.headers.get("X-Visitor-Session")
+                    or getattr(self.request.session, "session_key", None)
+                    or ""
+                ).strip()
+                loc_q = Q()
+                if sid:
+                    loc_q |= Q(session_id=sid)
+                if self.request.user and self.request.user.is_authenticated:
+                    loc_q |= Q(user=self.request.user)
+                if loc_q:
+                    stored_loc = VisitorLocation.objects.filter(loc_q, is_active=True).order_by("-updated_at").first()
+                    if stored_loc:
+                        lat = float(stored_loc.latitude)
+                        lng = float(stored_loc.longitude)
+            except Exception:
+                pass
+
+        buckets = _partition_hotel_ids_by_category(base_qs, lat=lat, lng=lng)
+        ordered_ids = buckets.get(category_type, [])
+        if not ordered_ids:
+            return base_qs.none()
+
+        preserved_order = Case(
+            *[When(id=pk, then=pos) for pos, pk in enumerate(ordered_ids)],
+            output_field=IntegerField(),
+        )
+        return base_qs.filter(id__in=ordered_ids).order_by(preserved_order)

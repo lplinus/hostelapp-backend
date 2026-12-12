@@ -115,6 +115,9 @@ INSTALLED_APPS = [
     "maps.apps.MapsConfig",
     # 'django.contrib.gis',
 
+    # Leads & Visitor Activity
+    "leadsandactivity.apps.LeadsandactivityConfig",
+
     "django_cleanup.apps.CleanupConfig",
 ]
 
@@ -314,8 +317,8 @@ else:
     JWT_ALGORITHM = "HS256"
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=10),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
+    "ACCESS_TOKEN_LIFETIME": timedelta(days=7),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=90),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": True,

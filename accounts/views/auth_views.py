@@ -230,7 +230,7 @@ class LoginView(APIView):
             httponly=False,  # Must be readable by JS
             secure=settings.CSRF_COOKIE_SECURE,  # Dynamic based on env
             samesite="Lax",
-            max_age=30 * 24 * 60 * 60,
+            max_age=90 * 24 * 60 * 60,
             path="/",
         )
 

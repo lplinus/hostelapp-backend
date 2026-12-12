@@ -68,8 +68,11 @@ def send_fcm_multicast(
                 if v is not None:
                     formatted_data[str(k)] = str(v)
 
-        webpush_config = None
         if click_action:
+            formatted_data["click_action"] = str(click_action)
+
+        webpush_config = None
+        if click_action and str(click_action).startswith("https://"):
             webpush_config = messaging.WebpushConfig(
                 fcm_options=messaging.WebpushFCMOptions(link=click_action)
             )

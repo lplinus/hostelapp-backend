@@ -274,7 +274,7 @@ class AuthService:
             httponly=True,
             secure=not settings.DEBUG,  # True in production
             samesite="Lax",
-            max_age=30 * 24 * 60 * 60,  # 30 days
+            max_age=90 * 24 * 60 * 60,  # 90 days (3 months)
             path="/",
         )
         return response
@@ -288,7 +288,7 @@ class AuthService:
             httponly=True,
             secure=not settings.DEBUG,
             samesite="Lax",
-            max_age=10 * 60,  # 10 minutes (matches ACCESS_TOKEN_LIFETIME)
+            max_age=7 * 24 * 60 * 60,  # 7 days (matches ACCESS_TOKEN_LIFETIME)
             path="/",
         )
         return response
@@ -302,7 +302,7 @@ class AuthService:
             httponly=False,  # Must be readable by middleware/client logic
             secure=not settings.DEBUG,
             samesite="Lax",
-            max_age=30 * 24 * 60 * 60,  # 30 days
+            max_age=90 * 24 * 60 * 60,  # 90 days (3 months)
             path="/",
         )
         return response

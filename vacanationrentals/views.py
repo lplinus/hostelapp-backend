@@ -630,27 +630,34 @@ class VacationRentalBookingViewSet(viewsets.ModelViewSet):
         Transition a pending vacation rental booking to 'payment_initiated' and extend expiry by +20 minutes
         (capped at 45 minutes total from creation).
         """
-        booking = get_object_or_404(VacationRentalBooking, id=pk)
+        with transaction.atomic():
+            booking = get_object_or_404(VacationRentalBooking.objects.select_for_update(), id=pk)
 
-        # Only the guest who made the booking (or staff) can move it into payment.
-        if not request.user.is_staff and booking.user_id != request.user.id:
-            return Response({"detail": "You do not own this booking."}, status=status.HTTP_403_FORBIDDEN)
+            # Only the guest who made the booking (or staff) can move it into payment.
+            if not request.user.is_staff and booking.user_id != request.user.id:
+                return Response({"detail": "You do not own this booking."}, status=status.HTTP_403_FORBIDDEN)
 
-        if booking.status not in [
-            VacationRentalBooking.BookingStatus.PENDING_APPROVAL,
-            VacationRentalBooking.BookingStatus.PAYMENT_INITIATED,
-        ]:
-            return Response(
-                {"error": f"Booking is '{booking.status}'. Cannot initiate payment."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            if booking.status not in [
+                VacationRentalBooking.BookingStatus.PENDING_APPROVAL,
+                VacationRentalBooking.BookingStatus.PAYMENT_INITIATED,
+            ]:
+                return Response(
+                    {"error": f"Booking is '{booking.status}'. Cannot initiate payment."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        now = timezone.now()
-        extended_expiry = now + timedelta(minutes=20)
-        max_expiry = (booking.created_at or now) + timedelta(minutes=45)
-        booking.expires_at = min(extended_expiry, max_expiry)
-        booking.status = VacationRentalBooking.BookingStatus.PAYMENT_INITIATED
-        booking.save(update_fields=["status", "expires_at"])
+            now = timezone.now()
+            if booking.expires_at and booking.expires_at <= now:
+                return Response(
+                    {"error": "Booking hold has expired. Please create a new booking."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            extended_expiry = now + timedelta(minutes=20)
+            max_expiry = (booking.created_at or now) + timedelta(minutes=45)
+            booking.expires_at = min(extended_expiry, max_expiry)
+            booking.status = VacationRentalBooking.BookingStatus.PAYMENT_INITIATED
+            booking.save(update_fields=["status", "expires_at"])
 
         return Response(
             {
@@ -820,11 +827,24 @@ class VacationRentalBookingViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        # 1. Overlapping bookings
+        # 1. Overlapping bookings (expired pending holds do not block availability)
+        now = timezone.now()
         overlap_booking = (
             VacationRentalBooking.objects.filter(rental=rental)
             .filter(check_in_date__lt=check_out, check_out_date__gt=check_in)
-            .exclude(status__in=[VacationRentalBooking.BookingStatus.CANCELLED, VacationRentalBooking.BookingStatus.DECLINED])
+            .exclude(status__in=[
+                VacationRentalBooking.BookingStatus.CANCELLED,
+                VacationRentalBooking.BookingStatus.DECLINED,
+                VacationRentalBooking.BookingStatus.CHECKED_OUT,
+                VacationRentalBooking.BookingStatus.NO_SHOW,
+            ])
+            .exclude(
+                status__in=[
+                    VacationRentalBooking.BookingStatus.PENDING_APPROVAL,
+                    VacationRentalBooking.BookingStatus.PAYMENT_INITIATED,
+                ],
+                expires_at__lte=now,
+            )
         )
         if overlap_booking.exists():
             user = request.user if request and request.user.is_authenticated else None

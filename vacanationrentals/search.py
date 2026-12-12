@@ -1,6 +1,7 @@
 import re
 from django.db.models import Q
 from locations.models import City, Area
+from Hbackend.search_utils import extract_price_filters, build_price_q
 from .models import VacationRental
 
 # City abbreviation & nickname mappings
@@ -89,7 +90,9 @@ STOP_WORDS = {
     "around", "of", "the", "a", "an", "and", "or", "for", "with", "to",
     "from", "by", "best", "top", "good", "find", "search", "looking",
     "want", "need", "place", "places", "home", "homes", "property",
-    "properties", "book", "reserve"
+    "properties", "book", "reserve",
+    "under", "below", "lower", "less", "than", "upto", "within", "above", "over",
+    "higher", "more", "between", "rs", "inr", "per", "night", "price", "budget",
 }
 
 
@@ -103,10 +106,11 @@ def search_vacation_rentals(queryset, query_str: str):
         return queryset
 
     raw_query = str(query_str).strip()
-    clean_query = re.sub(r"[^\w\s-]", " ", raw_query.lower())
+    min_price, max_price, price_stripped_query = extract_price_filters(raw_query)
+    clean_query = re.sub(r"[^\w\s-]", " ", price_stripped_query)
     clean_query = re.sub(r"\s+", " ", clean_query).strip()
 
-    if not clean_query:
+    if not clean_query and min_price is None and max_price is None:
         return queryset
 
     # 1. Exact direct match fallback (e.g. search for full property title)
@@ -215,6 +219,15 @@ def search_vacation_rentals(queryset, query_str: str):
             | Q(tagline__icontains="pool")
         )
 
+    price_q = build_price_q(
+        min_price,
+        max_price,
+        base_field="price_per_night",
+        dynamic_field="dynamic_price_per_night",
+    )
+    if min_price is not None or max_price is not None:
+        q_filter &= price_q
+
     # Match remaining words across title, area, tagline, address, description
     for token in remaining_tokens:
         token_q = (
@@ -238,6 +251,8 @@ def search_vacation_rentals(queryset, query_str: str):
             relaxed_q |= Q(category=detected_category)
         for token in remaining_tokens:
             relaxed_q |= Q(title__icontains=token) | Q(area__name__icontains=token) | Q(tagline__icontains=token)
+        if min_price is not None or max_price is not None:
+            relaxed_q &= price_q
 
         results = queryset.filter(relaxed_q).distinct()
 
