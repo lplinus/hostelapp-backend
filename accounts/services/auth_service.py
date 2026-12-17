@@ -42,24 +42,14 @@ class AuthService:
             role=user_role,
         )
 
-        # Guests can immediately log in after registration
-        if user_role == "guest":
-            user.is_active = True
-            user.is_email_verified = True
-            user.save()
-            return user
-
-        user.is_active = False 
+        user.is_active = False
+        user.is_email_verified = False
         user.save()
 
-        # --- EMAIL VERIFICATION (ENABLED) ---
+        # --- EMAIL VERIFICATION (ENABLED FOR ALL ROLES: GUEST & OWNER) ---
         v_code = VerificationCode.generate_code(user, "email")
         AuthService.send_verification_email(user, v_code.code)
 
-        # --- PHONE VERIFICATION (NEW PRIMARY) ---
-        if user.phone:
-            AuthService.send_phone_otp(user)
-        
         return user
 
     @staticmethod

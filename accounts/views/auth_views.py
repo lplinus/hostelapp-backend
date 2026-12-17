@@ -42,32 +42,11 @@ class RegisterView(APIView):
 
         user = AuthService.register_user(serializer.validated_data)
 
-        if user.role == "guest":
-            tokens = AuthService.get_tokens_for_user(user)
-            response_data = {
-                "message": "Account created successfully. Welcome to Hostel In!",
-                "user": UserProfileSerializer(user).data,
-                "access": tokens["access"],
-                "redirect_url": "/home/guestprofile",
-            }
-            response = Response(response_data, status=status.HTTP_201_CREATED)
-            AuthService.set_refresh_cookie(response, tokens["refresh"])
-            AuthService.set_access_cookie(response, tokens["access"])
-            AuthService.set_role_cookie(response, user.role)
-            response.set_cookie(
-                key="csrftoken",
-                value=get_token(request),
-                httponly=False,
-                samesite="Lax",
-                secure=False,
-                path="/",
-            )
-            return response
-
         return Response(
             {
                 "message": "Account created successfully. Please check your email for the verification code.",
                 "user": UserProfileSerializer(user).data,
+                "requires_email_verification": True,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -99,10 +78,35 @@ class VerifyEmailView(APIView):
             )
 
         if AuthService.verify_code(user, code, "email"):
-            return Response(
-                {"message": "Email verified successfully. You can now log in."},
+            tokens = AuthService.get_tokens_for_user(user)
+            redirect_url = (
+                "/home/guestprofile"
+                if user.role == "guest"
+                else "/vendordashboard"
+                if user.role == "vendor"
+                else "/dashboard"
+            )
+            response = Response(
+                {
+                    "message": "Email verified successfully. Welcome to Hostel In!",
+                    "user": UserProfileSerializer(user).data,
+                    "access": tokens["access"],
+                    "redirect_url": redirect_url,
+                },
                 status=status.HTTP_200_OK,
             )
+            AuthService.set_refresh_cookie(response, tokens["refresh"])
+            AuthService.set_access_cookie(response, tokens["access"])
+            AuthService.set_role_cookie(response, user.role)
+            response.set_cookie(
+                key="csrftoken",
+                value=get_token(request),
+                httponly=False,
+                samesite="Lax",
+                secure=False,
+                path="/",
+            )
+            return response
         else:
             return Response(
                 {"detail": "Invalid or expired code."},

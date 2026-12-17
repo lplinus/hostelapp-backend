@@ -39,6 +39,31 @@ class BookingViewSet(viewsets.ModelViewSet):
     search_fields = ["guest_name", "guest_email", "mobile_number", "hostel__name", "id"]
     ordering_fields = ["created_at", "check_in", "check_out", "total_price"]
 
+    @staticmethod
+    def _sign_checkout_token(booking_id) -> str:
+        from django.core import signing
+        return signing.dumps({"booking_id": str(booking_id)}, salt="hostel-booking-checkout")
+
+    @staticmethod
+    def _is_checkout_authorized(request, booking) -> bool:
+        user = getattr(request, "user", None)
+        if user and user.is_authenticated:
+            if user.is_staff or booking.user_id == user.id:
+                return True
+        token = (
+            request.data.get("checkout_token")
+            or request.headers.get("X-Checkout-Token")
+            or ""
+        ).strip()
+        if not token:
+            return False
+        from django.core import signing
+        try:
+            payload = signing.loads(token, salt="hostel-booking-checkout", max_age=3600)
+            return str(payload.get("booking_id")) == str(booking.id)
+        except Exception:
+            return False
+
     def create(self, request, *args, **kwargs):
         from .services.recaptcha_service import RecaptchaService
         from django.db import transaction
@@ -53,7 +78,10 @@ class BookingViewSet(viewsets.ModelViewSet):
             room_type_id = request.data.get("room_type")
             if room_type_id:
                 RoomType.objects.select_for_update().filter(pk=room_type_id).first()
-            return super().create(request, *args, **kwargs)
+            response = super().create(request, *args, **kwargs)
+            if isinstance(response.data, dict) and response.data.get("id"):
+                response.data["checkout_token"] = self._sign_checkout_token(response.data["id"])
+            return response
 
     def perform_create(self, serializer):
         from django.utils import timezone
@@ -385,6 +413,12 @@ class BookingViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             booking = Booking.objects.select_for_update().get(pk=self.kwargs.get("pk"))
 
+            if not self._is_checkout_authorized(request, booking):
+                return Response(
+                    {"detail": "You do not have permission to confirm this booking."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
             if booking.status not in ["pending", "payment_initiated"]:
                 return Response(
                     {"error": "Only pending bookings can be confirmed."},
@@ -422,6 +456,12 @@ class BookingViewSet(viewsets.ModelViewSet):
 
         with transaction.atomic():
             booking = Booking.objects.select_for_update().get(pk=self.kwargs.get("pk"))
+
+            if not self._is_checkout_authorized(request, booking):
+                return Response(
+                    {"detail": "You do not have permission to modify this booking."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
             if booking.status not in ["pending", "payment_initiated"]:
                 return Response(

@@ -19,6 +19,7 @@ from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+from decouple import config
 import mimetypes
 from drf_spectacular.views import (
     SpectacularAPIView,
@@ -61,21 +62,12 @@ def _custom_get_app_list(request, app_label=None):
 
 admin.site.get_app_list = _custom_get_app_list
 
+ADMIN_URL = config("ADMIN_URL", default="admin/").lstrip("/")
+if not ADMIN_URL.endswith("/"):
+    ADMIN_URL += "/"
+
 urlpatterns = [
-    path("admin/", admin.site.urls),
-    # path("myhostelsadmin/", admin.site.urls),
-    # DRF Spectacular schema
-    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
-    path(
-        "api/schema/swagger-ui/",
-        SpectacularSwaggerView.as_view(url_name="schema"),
-        name="swagger-ui",
-    ),
-    path(
-        "api/schema/redoc/",
-        SpectacularRedocView.as_view(url_name="schema"),
-        name="redoc",
-    ),
+    path(ADMIN_URL, admin.site.urls),
     # App URLs
     path("api/auth/", include("accounts.auth_urls")),
     path("api/accounts/", include("accounts.urls")),
@@ -140,4 +132,18 @@ urlpatterns = [
     path("api/maps/", include("maps.urls")),
 ]
 if settings.DEBUG:
+    urlpatterns += [
+        # DRF Spectacular schema (only exposed when DEBUG=True)
+        path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+        path(
+            "api/schema/swagger-ui/",
+            SpectacularSwaggerView.as_view(url_name="schema"),
+            name="swagger-ui",
+        ),
+        path(
+            "api/schema/redoc/",
+            SpectacularRedocView.as_view(url_name="schema"),
+            name="redoc",
+        ),
+    ]
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

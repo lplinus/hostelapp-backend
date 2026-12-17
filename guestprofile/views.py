@@ -332,17 +332,20 @@ class GuestBookingsListView(APIView):
         ).strip().lower()
         search_query = (request.query_params.get("search") or "").strip()
 
-        # 1. Base user ownership filters
+        # 1. Base user ownership filters (only match email/phone if verified on account)
+        is_email_verified = bool(getattr(user, "is_email_verified", False))
+        is_phone_verified = bool(getattr(user, "is_phone_verified", False))
+
         hotel_user_filter = Q(user=user)
-        if email:
+        if email and is_email_verified:
             hotel_user_filter |= Q(guest_details__guest_email__iexact=email)
-        if phone:
+        if phone and is_phone_verified:
             hotel_user_filter |= Q(guest_details__mobile_number=phone)
 
         vr_user_filter = Q(user=user)
-        if email:
+        if email and is_email_verified:
             vr_user_filter |= Q(guest_details__guest_email__iexact=email)
-        if phone:
+        if phone and is_phone_verified:
             vr_user_filter |= Q(guest_details__mobile_number=phone)
 
         # Base querysets

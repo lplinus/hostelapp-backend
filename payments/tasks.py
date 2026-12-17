@@ -118,7 +118,7 @@ def reconcile_pending_payments_task(lookback_minutes=60):
     pending_payments = Payment.objects.filter(
         status="pending",
         provider="razorpay",
-        created_at__gte=cutoff_time,
+        paid_at__gte=cutoff_time,
     ).exclude(razorpay_order_id__isnull=True).exclude(razorpay_order_id="")
 
     count = pending_payments.count()

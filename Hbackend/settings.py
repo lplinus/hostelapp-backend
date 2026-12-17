@@ -164,7 +164,7 @@ DATABASES = {
         "NAME": config("DB_NAME"),
         "USER": config("DB_USER"),
         "PASSWORD": config("DB_PASSWORD"),
-        "HOST": config("DB_HOST"),
+        "HOST": os.environ.get("DOCKER_DB_HOST") or config("DB_HOST"),
         "PORT": config("DB_PORT"),
        
     }
@@ -398,6 +398,26 @@ SESSION_COOKIE_SECURE = config("SESSION_COOKIE_SECURE", default=False, cast=bool
 CSRF_COOKIE_SECURE = config("CSRF_COOKIE_SECURE", default=False, cast=bool)
 SECURE_SSL_REDIRECT = config("SECURE_SSL_REDIRECT", default=False, cast=bool)
 
+# Production HTTPS / Cookie / CORS reference (keep commented for local dev;
+# enable via production .env or uncomment in production):
+# DEBUG = False
+# SESSION_COOKIE_SECURE = True
+# CSRF_COOKIE_SECURE = True
+# SECURE_SSL_REDIRECT = True
+# SECURE_HSTS_SECONDS = 31536000
+# SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+# SECURE_HSTS_PRELOAD = True
+# CORS_ALLOWED_ORIGINS = [
+#     "https://hostelin.online",
+#     "https://www.hostelin.online",
+#     "https://api.hostelin.online",
+# ]
+# CSRF_TRUSTED_ORIGINS = [
+#     "https://hostelin.online",
+#     "https://www.hostelin.online",
+#     "https://api.hostelin.online",
+# ]
+
 
 # ======================
 # Brevo (Email Configuration)
@@ -531,7 +551,7 @@ LOGGING = {
 # ==========================================
 # CELERY & REDIS CONFIGURATION
 # ==========================================
-REDIS_HOST = config("REDIS_HOST", default="127.0.0.1")
+REDIS_HOST = os.environ.get("DOCKER_REDIS_HOST") or config("REDIS_HOST", default="127.0.0.1")
 REDIS_PORT = config("REDIS_PORT", default="6379")
 REDIS_DB = config("REDIS_DB", default="0")
 REDIS_PASSWORD = config("REDIS_PASSWORD", default="")
@@ -541,8 +561,8 @@ if REDIS_PASSWORD:
 else:
     DEFAULT_REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
 
-CELERY_BROKER_URL = config("CELERY_BROKER_URL", default=DEFAULT_REDIS_URL)
-CELERY_RESULT_BACKEND = config("CELERY_RESULT_BACKEND", default=DEFAULT_REDIS_URL)
+CELERY_BROKER_URL = os.environ.get("DOCKER_CELERY_BROKER_URL") or config("CELERY_BROKER_URL", default=DEFAULT_REDIS_URL)
+CELERY_RESULT_BACKEND = os.environ.get("DOCKER_CELERY_RESULT_BACKEND") or config("CELERY_RESULT_BACKEND", default=DEFAULT_REDIS_URL)
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
